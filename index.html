@@ -411,6 +411,27 @@
     select.settings-select:disabled{opacity:.45;cursor:default}
     .reset-starter select.settings-select{padding-top:10px;padding-bottom:10px}
     #nextText{display:none}
+    /* ===== Mod „Tablă de scor” ===== */
+    .board{display:none}
+    main.is-board .board{display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;padding-top:6px}
+    main.is-board .center, main.is-board .players, main.is-board .quick-score, main.is-board #endTurn, main.is-board #undo{display:none !important}
+    main.is-board #roundText{display:none}
+    main.is-board{height:calc(var(--uvh) * 100);min-height:0;overflow:hidden}
+    .board-list{flex:1;min-height:0;overflow-y:auto;align-content:start;grid-auto-rows:max-content;padding:2px;overscroll-behavior:contain}
+    main.is-board header .eyebrow{visibility:hidden}
+    .board-bottom{display:flex;flex-direction:column;align-items:center;gap:10px}
+    .board-bottom .dice-strip{margin-top:0}
+    .board-roll{width:100%;min-height:clamp(84px,calc(var(--uvh) * 13),130px);border:0;border-radius:22px;background:linear-gradient(135deg,#9f8cff,#c49bff);color:#11152c;font-size:clamp(24px,calc(var(--uvw) * 6.5),34px);font-weight:900;letter-spacing:-.02em;box-shadow:0 16px 40px #5b4bd855;-webkit-user-select:none;user-select:none}
+    .board-roll:active{transform:scale(.98);filter:brightness(1.08)}
+    .board-list .sc-card{background:#232a42}
+    .board-toggle{margin-top:14px !important}
+    @media (orientation: landscape) and (min-width: 700px){
+      main.is-board .board{grid-column:1 / -1;grid-row:2 / -2}
+      main.is-board .actions{grid-column:1 / -1}
+      .board-list{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+      .board-bottom{flex-direction:row}
+      .board-roll{flex:1}
+    }
     .settings-dice-row{display:flex;align-items:center;gap:12px}
     .settings-dice-row .settings-select{flex:1}
     .settings-range{width:100%;accent-color:#aa9bff;height:32px}
@@ -552,6 +573,12 @@
       </div>
       </div>
     </header>
+    <section class="board" id="board" hidden aria-label="Tabla de scor">
+      <div class="sc-list board-list" id="boardRows"></div>
+      <div class="board-bottom" id="boardBottom">
+        <button type="button" class="board-roll" id="boardRollButton"><span class="board-roll-text" id="boardRollText">🎲 Dă cu zarul</span></button>
+      </div>
+    </section>
     <section class="center" aria-label="Tura și cronometrul">
       <p class="subtitle" id="subtitleText">Acum joacă</p>
       <div class="timer-frame" id="timerFrame" role="timer" aria-label="Timp rămas: 45 de secunde">
@@ -745,6 +772,13 @@
           <select class="settings-select" id="catanTarget" name="catanTarget"></select>
           <span class="settings-timer-unit">puncte</span>
         </div>
+        <label class="settings-no-timer board-toggle" for="boardMode">
+          <input id="boardMode" name="boardMode" type="checkbox" />
+          📋 Tablă de scor (ceilalți dau cu zar real)
+        </label>
+        <p class="settings-note">Fără ture și fără cronometru: vezi scorul tuturor pe ecran și le pui punctele direct. Doar jucătorul ales dă cu zarul din aplicație.</p>
+        <label class="settings-field-label" for="boardRoller">Cine dă cu zarul din aplicație</label>
+        <select class="settings-select" id="boardRoller"></select>
       </section>
 
       <p class="settings-error" id="settingsError" role="alert"></p>
@@ -811,6 +845,7 @@
       const fullscreenFeedbackElement = document.getElementById('fullscreenFeedback');
       let completedTurns = 0;
       let currentTurnTimerStartedAtMilliseconds = 0;
+      let boardModeActive = false; // „Tablă de scor”: fără ture și fără cronometru
       // Pauză: cât timp e activă, „ceasul” jocului stă pe loc (timp rămas, tura, durata jocului).
       const pauseStorageKey = 'ture-paused-at-v1';
       let pausedAtMilliseconds = (() => {
@@ -1091,6 +1126,12 @@
         select.replaceChildren();
         for (let index = 0; index < chosenCount; index++) select.add(new Option(editedPlayerNames[index]?.trim() || `Jucător ${index + 1}`, String(index)));
         select.value = String(editedStarterIndex);
+        const rollerSelect = document.getElementById('boardRoller');
+        const previousRoller = rollerSelect.selectedOptions[0]?.textContent || gameSettings.roller;
+        rollerSelect.replaceChildren();
+        for (let index = 0; index < chosenCount; index++) rollerSelect.add(new Option(editedPlayerNames[index]?.trim() || `Jucător ${index + 1}`, String(index)));
+        const found = [...rollerSelect.options].findIndex(option => option.textContent === previousRoller);
+        rollerSelect.selectedIndex = found >= 0 ? found : 0;
       }
       document.getElementById('starterSelect').addEventListener('change', event => {
         editedStarterIndex = Number(event.target.value);
@@ -1114,6 +1155,7 @@
           for (let points = 5; points <= 20; points++) catanTargetSelect.add(new Option(points === 10 ? '10 (standard)' : String(points), String(points)));
         }
         catanTargetSelect.value = String(gameSettings.target || 10);
+        document.getElementById('boardMode').checked = !!gameSettings.board;
         document.getElementById('diceSound').value = diceSettings.sound || 'soft';
         document.getElementById('diceVolume').value = String(Math.round((diceSettings.volume || 0.5) * 100));
         document.getElementById('diceVolumeLabel').textContent = `${document.getElementById('diceVolume').value}%`;
@@ -1174,7 +1216,13 @@
           if (configuredTimerDurationSeconds === null) stopPlayingExpirationSoundImmediately();
           renderCircularTimerAtCurrentTime();
         }
-        gameSettings = { catan: gameCatanCheckboxElement.checked, target: Number(document.getElementById('catanTarget').value) || 10 };
+        const rollerSelect = document.getElementById('boardRoller');
+        gameSettings = {
+          catan: gameCatanCheckboxElement.checked,
+          target: Number(document.getElementById('catanTarget').value) || 10,
+          board: gameCatanCheckboxElement.checked && document.getElementById('boardMode').checked,
+          roller: rollerSelect.selectedOptions[0]?.textContent || ''
+        };
         saveGameSettings();
         const chosenDiceSound = document.getElementById('diceSound').value;
         const chosenDiceVolume = Number(document.getElementById('diceVolume').value) / 100;
@@ -1264,7 +1312,7 @@
         if (pausedAtMilliseconds === null) pauseGame(); else resumeFromPause(false);
       });
       function renderCircularTimerAtCurrentTime() {
-        const timerIsDisabled = configuredTimerDurationSeconds === null;
+        const timerIsDisabled = configuredTimerDurationSeconds === null || boardModeActive;
         timerFrameElement.classList.toggle('is-untimed', timerIsDisabled);
         if (timerIsDisabled) {
           timerFrameElement.classList.remove('is-warning', 'is-expired');
@@ -1669,7 +1717,7 @@
       }
       function rollDiceWithAnimation() {
         const count = diceSettings.count;
-        const currentPlayerIndex = completedTurns % playerNames.length;
+        const currentPlayerIndex = boardModeActive ? boardRollerIndex() : completedTurns % playerNames.length;
         const values = Array.from({ length: count }, randomDieValue);
         lastDiceRoll = values;
         saveLastDiceRoll();
@@ -1748,6 +1796,8 @@
           const saved = JSON.parse(localStorage.getItem(gamesStorageKey));
           if (saved && typeof saved.catan === 'boolean') {
             if (!Number.isInteger(saved.target) || saved.target < 3 || saved.target > 30) saved.target = 10;
+            if (typeof saved.board !== 'boolean') saved.board = false;
+            if (typeof saved.roller !== 'string') saved.roller = '';
             return saved;
           }
         } catch (_) {}
@@ -2049,12 +2099,16 @@
         document.getElementById('targetValue').textContent = winningPoints();
         document.getElementById('targetMinus').disabled = winningPoints() <= 5;
         document.getElementById('targetPlus').disabled = winningPoints() >= 20;
-        scoreRowsElement.replaceChildren();
-        scoreRowsElement.classList.toggle('is-many', playerNames.length > 3);
+        renderScoreCardsInto(scoreRowsElement);
+        if (boardModeActive) renderScoreCardsInto(document.getElementById('boardRows'));
+      }
+      function renderScoreCardsInto(container) {
+        container.replaceChildren();
+        container.classList.toggle('is-many', playerNames.length > 3);
         const totals = playerNames.map((_, i) => catanTotal(i));
         const best = Math.max(...totals);
         const leaderCount = totals.filter(t => t === best).length;
-        const turnIndex = completedTurns % playerNames.length;
+        const turnIndex = boardModeActive ? -1 : completedTurns % playerNames.length;
         playerNames.forEach((name, index) => {
           const total = totals[index];
           const card = document.createElement('div');
@@ -2108,7 +2162,7 @@
           });
           card.append(top, bar, controls);
           card.setAttribute('aria-label', `${name}: ${total} din ${winningPoints()} puncte`);
-          scoreRowsElement.append(card);
+          container.append(card);
         });
       }
       const quickScoreElement = document.getElementById('quickScore');
@@ -2430,7 +2484,31 @@
         startNewTimerOnlyAfterEndingTurn();
         renderDiceStrip();
       }
+      function boardRollerIndex() {
+        const index = playerNames.indexOf(gameSettings.roller);
+        return index >= 0 ? index : 0;
+      }
+      const centerSectionElement = document.querySelector('section.center');
+      function applyBoardMode() {
+        const on = !!(gameSettings.catan && gameSettings.board);
+        const changed = on !== boardModeActive;
+        boardModeActive = on;
+        document.querySelector('main').classList.toggle('is-board', on);
+        document.getElementById('board').hidden = !on;
+        // Rezultatul ultimei aruncări stă deasupra butonului de zar în modul tablă.
+        if (on && diceStripButton.parentElement !== document.getElementById('boardBottom')) document.getElementById('boardBottom').prepend(diceStripButton);
+        if (!on && diceStripButton.parentElement !== centerSectionElement) document.getElementById('nextText').after(diceStripButton);
+        if (on) {
+          document.getElementById('boardRollText').textContent = `🎲 ${playerNames[boardRollerIndex()]}, dă cu zarul`;
+          renderScoreCardsInto(document.getElementById('boardRows'));
+        }
+        if (changed) {
+          if (on) stopPlayingExpirationSoundImmediately();
+          if (typeof renderCircularTimerAtCurrentTime === 'function') renderCircularTimerAtCurrentTime();
+        }
+      }
       function updateExtraActionButtons() {
+        applyBoardMode();
         openStatsButton.hidden = !diceSettings.enabled;
         openScoreButton.hidden = !gameSettings.catan;
         quickScoreElement.classList.toggle('is-visible', gameSettings.catan);
@@ -2536,6 +2614,10 @@
           }
           pressStartedOutside = false;
         });
+      });
+      document.getElementById('boardRollButton').addEventListener('click', () => {
+        activateExpirationSoundAfterUserInteraction();
+        rollDiceWithAnimation();
       });
       diceStripButton.addEventListener('click', rollDiceWithAnimation);
       // Nu închide fereastra cât timp zarurile încă se rostogolesc (și nici din „click”-ul fantomă
