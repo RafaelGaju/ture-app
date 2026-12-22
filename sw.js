@@ -1,5 +1,5 @@
 // PWA offline cache — schimbă versiunea când actualizezi fișierele aplicației.
-const CACHE_VERSION = 'ture-app-pwa-v51';
+const CACHE_VERSION = 'ture-app-pwa-v52';
 const REQUIRED_OFFLINE_FILES = [
   './',
   './index.html',
